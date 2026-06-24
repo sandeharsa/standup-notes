@@ -37,8 +37,36 @@ final class SettingsWindowController: NSWindowController {
     }
 }
 
+/// Captures the next key combo via a local event monitor while recording.
+private final class HotKeyRecorder: ObservableObject {
+    @Published var isRecording = false
+    private var monitor: Any?
+
+    func toggle() { isRecording ? stop() : start() }
+
+    func start() {
+        guard !isRecording else { return }
+        isRecording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            if event.keyCode == 53 { self.stop(); return nil } // Esc cancels
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard !mods.isEmpty else { return nil } // require a modifier
+            SettingsStore.shared.setHotKey(keyCode: Int(event.keyCode), modifiers: mods)
+            self.stop()
+            return nil
+        }
+    }
+
+    func stop() {
+        isRecording = false
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+    }
+}
+
 private struct SettingsView: View {
     @ObservedObject private var settings = SettingsStore.shared
+    @StateObject private var recorder = HotKeyRecorder()
     let onChangeFolder: () -> Void
 
     @State private var hasRemote = false
@@ -76,6 +104,28 @@ private struct SettingsView: View {
                 Text(hasRemote
                      ? "A remote named “origin” is configured — changes will be pushed on this schedule."
                      : "No “origin” remote found. Add one with `git remote add origin <url>` in the notes folder to enable pushing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Shortcut") {
+                HStack {
+                    Text("Open Standup Notes")
+                    Spacer()
+                    Text(settings.hotKeyDisplayString)
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(recorder.isRecording ? .secondary : .primary)
+                    Button(recorder.isRecording ? "Press keys…" : "Record") {
+                        recorder.toggle()
+                    }
+                    Button("Reset") {
+                        recorder.stop()
+                        settings.resetHotKeyToDefault()
+                    }
+                }
+                Text(recorder.isRecording
+                     ? "Press a key combination (with at least one modifier). Esc cancels."
+                     : "Global shortcut to open the notes window from any app.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

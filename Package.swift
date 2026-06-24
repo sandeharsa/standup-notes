@@ -9,7 +9,10 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "StandupNotes",
-            path: "Sources/StandupNotes"
+            path: "Sources/StandupNotes",
+            linkerSettings: [
+                .linkedFramework("Carbon") // global hotkey registration
+            ]
         )
     ],
     swiftLanguageModes: [.v5]

@@ -153,15 +153,150 @@ final class MarkdownTextView: NSTextView {
         return true
     }
 
-    // MARK: - Keyboard: Cmd-L toggles checklist on selected line(s)
+    // MARK: - Keyboard shortcuts
 
+    /// Handle editing/formatting shortcuts here so they work even though this is
+    /// a menu-bar (accessory) app whose panel can be key while another app is
+    /// active. performKeyEquivalent is consulted before the main menu, so these
+    /// are the source of truth; the main menu mirrors them for discoverability.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers?.lowercased() == "l" {
-            toggleChecklistOnSelection()
-            return true
+        guard event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard mods.contains(.command) else { return super.performKeyEquivalent(with: event) }
+
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let onlyCmd = mods == [.command]
+        let cmdShift = mods == [.command, .shift]
+
+        // Standard editing (no Edit menu exists to provide these).
+        if onlyCmd {
+            switch key {
+            case "a": selectAll(nil); return true
+            case "c": copy(nil); return true
+            case "v": paste(nil); return true
+            case "x": cut(nil); return true
+            case "z": undoManager?.undo(); return true
+            default: break
+            }
         }
+        if cmdShift, key == "z" { undoManager?.redo(); return true }
+
+        // Apple Notes–style formatting (expressed as markdown).
+        if onlyCmd {
+            switch key {
+            case "b": wrapSelection(with: "**"); return true   // Bold
+            case "i": wrapSelection(with: "*"); return true    // Italic
+            case "l": toggleChecklistOnSelection(); return true // Checklist
+            default: break
+            }
+        }
+        if cmdShift {
+            switch key {
+            case "x": wrapSelection(with: "~~"); return true   // Strikethrough
+            case "t": setLinePrefix("# "); return true         // Title
+            case "h": setLinePrefix("## "); return true        // Heading
+            case "j": setLinePrefix("### "); return true       // Subheading
+            case "7": setLinePrefix("- "); return true         // Bulleted list
+            case "b": setLinePrefix(""); return true           // Body (clear)
+            default: break
+            }
+        }
+
         return super.performKeyEquivalent(with: event)
+    }
+
+    // MARK: - Menu actions (mirror the shortcuts above)
+
+    @objc func formatBold(_ sender: Any?) { wrapSelection(with: "**") }
+    @objc func formatItalic(_ sender: Any?) { wrapSelection(with: "*") }
+    @objc func formatStrikethrough(_ sender: Any?) { wrapSelection(with: "~~") }
+    @objc func formatChecklist(_ sender: Any?) { toggleChecklistOnSelection() }
+    @objc func formatTitle(_ sender: Any?) { setLinePrefix("# ") }
+    @objc func formatHeading(_ sender: Any?) { setLinePrefix("## ") }
+    @objc func formatSubheading(_ sender: Any?) { setLinePrefix("### ") }
+    @objc func formatBulletList(_ sender: Any?) { setLinePrefix("- ") }
+    @objc func formatBody(_ sender: Any?) { setLinePrefix("") }
+
+    // MARK: - Formatting helpers
+
+    /// Wrap (or unwrap) the current selection with an inline marker like `**`.
+    private func wrapSelection(with marker: String) {
+        guard let storage = textStorage else { return }
+        let sel = selectedRange()
+        let ns = storage.string as NSString
+        let markerLen = (marker as NSString).length
+
+        if sel.length == 0 {
+            let pair = marker + marker
+            if shouldChangeText(in: sel, replacementString: pair) {
+                storage.replaceCharacters(in: sel, with: pair)
+                didChangeText()
+                setSelectedRange(NSRange(location: sel.location + markerLen, length: 0))
+            }
+            return
+        }
+
+        let selected = ns.substring(with: sel)
+        if selected.hasPrefix(marker), selected.hasSuffix(marker),
+           selected.count >= marker.count * 2 {
+            let inner = String(selected.dropFirst(marker.count).dropLast(marker.count))
+            if shouldChangeText(in: sel, replacementString: inner) {
+                storage.replaceCharacters(in: sel, with: inner)
+                didChangeText()
+                setSelectedRange(NSRange(location: sel.location, length: (inner as NSString).length))
+            }
+        } else {
+            let wrapped = marker + selected + marker
+            if shouldChangeText(in: sel, replacementString: wrapped) {
+                storage.replaceCharacters(in: sel, with: wrapped)
+                didChangeText()
+                setSelectedRange(NSRange(location: sel.location + markerLen, length: (selected as NSString).length))
+            }
+        }
+    }
+
+    /// Replace the leading block marker (heading/bullet/checklist/quote) on each
+    /// selected line with `prefix`. An empty prefix just clears it.
+    private func setLinePrefix(_ prefix: String) {
+        guard let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        let linesRange = ns.lineRange(for: selectedRange())
+        let segment = ns.substring(with: linesRange)
+
+        let hasTrailingNewline = segment.hasSuffix("\n")
+        var lines = segment.components(separatedBy: "\n")
+        if hasTrailingNewline { lines.removeLast() }
+
+        let transformed = lines.map { line -> String in
+            if prefix.isEmpty, line.trimmingCharacters(in: .whitespaces).isEmpty { return line }
+            let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+            let rest = Self.stripLeadingMarkdownPrefix(String(line.dropFirst(indent.count)))
+            return indent + prefix + rest
+        }
+
+        var result = transformed.joined(separator: "\n")
+        if hasTrailingNewline { result += "\n" }
+
+        if shouldChangeText(in: linesRange, replacementString: result) {
+            storage.replaceCharacters(in: linesRange, with: result)
+            didChangeText()
+        }
+    }
+
+    private static let prefixStripRegexes: [NSRegularExpression] = [
+        "^#{1,6}\\s+", "^[-*]\\s\\[[ xX]\\]\\s", "^[-*]\\s", "^>\\s?"
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    private static func stripLeadingMarkdownPrefix(_ s: String) -> String {
+        let ns = s as NSString
+        for regex in prefixStripRegexes {
+            if let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
+               m.range.location == 0 {
+                return ns.substring(from: m.range.length)
+            }
+        }
+        return s
     }
 
     private func toggleChecklistOnSelection() {

@@ -18,8 +18,10 @@ call, and backs everything up to a local git repository.
 - **Markdown editor with live checklists** — syntax highlighting for headers,
   bold, code, bullets, quotes, and `- [ ]` / `- [x]` checklists.
   - Click a checkbox to toggle it.
-  - `⌘L` toggles a checklist item on the current line(s).
   - Press Return on a list item to continue the list (empty item ends it).
+  - Apple Notes–style editing shortcuts (see below).
+- **Global open shortcut** — a configurable system-wide hot key opens the window
+  from any app. Default: `⌃⌥⌘N`. Change it in Settings.
 - **Scrollable** — long notes scroll within the window.
 - **Click-away to close** — clicking outside the window hides it but keeps the
   status bar icon.
@@ -30,6 +32,28 @@ call, and backs everything up to a local git repository.
 - **Scheduled remote push** — set an interval in Settings to `git push` to
   `origin` (only if a remote is configured).
 - **Light / Dark / System** theme.
+
+## Keyboard shortcuts
+
+In the notes editor:
+
+| Shortcut | Action |
+|---|---|
+| `⌘A` / `⌘C` / `⌘V` / `⌘X` | Select all / copy / paste / cut |
+| `⌘Z` / `⇧⌘Z` | Undo / redo |
+| `⌘B` | Bold (`**…**`) |
+| `⌘I` | Italic (`*…*`) |
+| `⇧⌘X` | Strikethrough (`~~…~~`) |
+| `⌘L` | Toggle checklist on the current line(s) |
+| `⇧⌘7` | Bulleted list |
+| `⇧⌘T` / `⇧⌘H` / `⇧⌘J` | Title / Heading / Subheading (`#`, `##`, `###`) |
+| `⇧⌘B` | Body — clear the line's block style |
+
+These commands are also in the Edit and Format menus (visible when the app is
+frontmost). Formatting is expressed as plain markdown so the notes file stays
+clean and diffable in git.
+
+Global (works from any app): `⌃⌥⌘N` (configurable) opens/closes the notes window.
 
 ## Requirements
 

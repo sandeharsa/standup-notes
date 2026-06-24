@@ -187,18 +187,18 @@ final class MarkdownTextView: NSTextView {
             switch key {
             case "b": wrapSelection(with: "**"); return true   // Bold
             case "i": wrapSelection(with: "*"); return true    // Italic
-            case "l": toggleChecklistOnSelection(); return true // Checklist
             default: break
             }
         }
         if cmdShift {
             switch key {
-            case "x": wrapSelection(with: "~~"); return true   // Strikethrough
-            case "t": setLinePrefix("# "); return true         // Title
-            case "h": setLinePrefix("## "); return true        // Heading
-            case "j": setLinePrefix("### "); return true       // Subheading
-            case "7": setLinePrefix("- "); return true         // Bulleted list
-            case "b": setLinePrefix(""); return true           // Body (clear)
+            case "x": wrapSelection(with: "~~"); return true    // Strikethrough
+            case "t": setLinePrefix("# "); return true          // Title
+            case "h": setLinePrefix("## "); return true         // Heading
+            case "j": setLinePrefix("### "); return true        // Subheading
+            case "7": setLinePrefix("- "); return true          // Bulleted list
+            case "b": setLinePrefix(""); return true            // Body (clear)
+            case "l": toggleChecklistOnSelection(); return true // Checklist
             default: break
             }
         }

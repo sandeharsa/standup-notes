@@ -1,49 +1,19 @@
 import AppKit
 
-/// Hosts the scrollable markdown editor and a slim header with a settings gear.
-/// Loads/saves the notes file and debounces disk writes while typing.
+/// Hosts the scrollable markdown editor. Loads/saves the notes file and
+/// debounces disk writes while typing. No chrome — the editor fills the panel.
 final class EditorViewController: NSViewController, NSTextViewDelegate {
 
     private(set) var textView: MarkdownTextView!
     private var scrollView: NSScrollView!
     private var saveWorkItem: DispatchWorkItem?
 
-    /// Invoked when the user clicks the gear in the header.
-    var onSettingsRequested: (() -> Void)?
+    /// Top inset so the first line clears the (transparent, empty) title bar,
+    /// which stays draggable for moving the window.
+    private let topInset: CGFloat = 28
 
     override func loadView() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 360))
-
-        // --- Header -------------------------------------------------------
-        let header = NSView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = NSTextField(labelWithString: "Standup Notes")
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
-        title.textColor = .secondaryLabelColor
-        title.translatesAutoresizingMaskIntoConstraints = false
-
-        let gear = NSButton()
-        gear.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
-        gear.isBordered = false
-        gear.bezelStyle = .regularSquare
-        gear.imageScaling = .scaleProportionallyDown
-        gear.contentTintColor = .secondaryLabelColor
-        gear.target = self
-        gear.action = #selector(settingsClicked)
-        gear.translatesAutoresizingMaskIntoConstraints = false
-
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-
-        header.addSubview(title)
-        header.addSubview(gear)
-        header.addSubview(separator)
-
-        // --- Editor -------------------------------------------------------
-        let scroll = NSScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 360))
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
@@ -58,7 +28,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
-        tv.textContainerInset = NSSize(width: 8, height: 10)
+        tv.textContainerInset = NSSize(width: 10, height: topInset)
         tv.textContainer?.containerSize = NSSize(width: contentSize.width, height: CGFloat.greatestFiniteMagnitude)
         tv.textContainer?.widthTracksTextView = true
 
@@ -78,39 +48,14 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
             .foregroundColor: NSColor.textColor
         ]
         tv.delegate = self
+        // Accessing layoutManager opts into TextKit 1 so our glyph-hiding
+        // delegate is consulted; this is how markdown markers are hidden.
+        tv.layoutManager?.delegate = tv
 
         scroll.documentView = tv
         self.textView = tv
         self.scrollView = scroll
-
-        container.addSubview(header)
-        container.addSubview(scroll)
-
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: container.topAnchor),
-            header.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 30),
-
-            title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 12),
-            title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            gear.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
-            gear.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            gear.widthAnchor.constraint(equalToConstant: 22),
-            gear.heightAnchor.constraint(equalToConstant: 22),
-
-            separator.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
-
-        self.view = container
+        self.view = scroll
     }
 
     override func viewDidLoad() {
@@ -118,10 +63,6 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(repoChanged), name: .notesRepoChanged, object: nil)
         loadNotes()
-    }
-
-    @objc private func settingsClicked() {
-        onSettingsRequested?()
     }
 
     @objc private func repoChanged() {

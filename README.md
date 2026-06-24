@@ -15,9 +15,14 @@ call, and backs everything up to a local git repository.
   top center of the screen, just below the menu bar (and the built-in camera).
 - **Floats over full-screen apps** — appears on top of full-screen Zoom/Slack/etc.
   via a non-activating panel with `.canJoinAllSpaces` + `.fullScreenAuxiliary`.
-- **Markdown editor with live checklists** — syntax highlighting for headers,
-  bold, code, bullets, quotes, and `- [ ]` / `- [x]` checklists.
+- **Rendered markdown editor** — markdown is rendered in place: heading `#`s and
+  inline `**`/`` ` `` markers are hidden, and `- [ ]` / `- [x]` checklists and
+  bullets are drawn as real checkbox/bullet symbols in a left gutter. The
+  underlying text storage stays raw markdown, so **saving and copying yield full
+  markdown** — the rendering is presentation-only (glyph hiding + gutter drawing).
   - Click a checkbox to toggle it.
+  - `⇧⌘L` turns the current line(s) into a checklist — including an empty line,
+    so you can start a fresh list with no text yet.
   - Press Return on a list item to continue the list (empty item ends it).
   - Apple Notes–style editing shortcuts (see below).
 - **Global open shortcut** — a configurable system-wide hot key opens the window
@@ -44,7 +49,7 @@ In the notes editor:
 | `⌘B` | Bold (`**…**`) |
 | `⌘I` | Italic (`*…*`) |
 | `⇧⌘X` | Strikethrough (`~~…~~`) |
-| `⌘L` | Toggle checklist on the current line(s) |
+| `⇧⌘L` | Toggle checklist on the current line(s) |
 | `⇧⌘7` | Bulleted list |
 | `⇧⌘T` / `⇧⌘H` / `⇧⌘J` | Title / Heading / Subheading (`#`, `##`, `###`) |
 | `⇧⌘B` | Body — clear the line's block style |

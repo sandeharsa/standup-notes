@@ -82,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add("Italic", #selector(MarkdownTextView.formatItalic(_:)), "i")
         add("Strikethrough", #selector(MarkdownTextView.formatStrikethrough(_:)), "x", [.command, .shift])
         formatMenu.addItem(.separator())
-        add("Checklist", #selector(MarkdownTextView.formatChecklist(_:)), "l")
+        add("Checklist", #selector(MarkdownTextView.formatChecklist(_:)), "l", [.command, .shift])
         add("Bulleted List", #selector(MarkdownTextView.formatBulletList(_:)), "7", [.command, .shift])
         formatMenu.addItem(.separator())
         add("Title", #selector(MarkdownTextView.formatTitle(_:)), "t", [.command, .shift])

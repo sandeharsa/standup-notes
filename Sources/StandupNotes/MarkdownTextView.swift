@@ -1,10 +1,29 @@
 import AppKit
 
-/// Plain-text editor that lives-highlights markdown and gives checklist items
-/// (`- [ ]` / `- [x]`) clickable, toggleable checkboxes.
-final class MarkdownTextView: NSTextView {
+/// Plain-text editor that renders markdown nicely while keeping the underlying
+/// text storage (and clipboard copies) as raw markdown.
+///
+/// Rendering is purely presentational: syntax markers (`#`, `**`, `` ` ``, and
+/// the `- [ ]` checklist marker) are hidden at the glyph-generation stage, and
+/// checkbox / bullet symbols are drawn in a left gutter. The characters all
+/// remain in `textStorage`, so saving and copying yield full markdown.
+final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
 
     let baseFontSize: CGFloat = 14
+
+    /// Width reserved on the left of list lines for the drawn checkbox/bullet.
+    private let gutterWidth: CGFloat = 22
+
+    /// Character indexes whose glyphs should be hidden (zero-width) when drawn.
+    private var hiddenCharacterIndexes = IndexSet()
+
+    /// A list line that needs a symbol drawn in the gutter.
+    private struct GutterItem {
+        let lineRange: NSRange
+        /// `true`/`false` for a checked/unchecked checkbox, `nil` for a bullet.
+        let checked: Bool?
+    }
+    private var gutterItems: [GutterItem] = []
 
     // Patterns are matched per-line (single-line strings), so ^ / $ anchor the
     // whole line without needing .anchorsMatchLines.
@@ -26,11 +45,14 @@ final class MarkdownTextView: NSTextView {
     }
 
     /// Re-apply all syntax styling. Cheap enough to run on every keystroke for
-    /// note-sized documents. Only touches attributes, not characters.
+    /// note-sized documents. Only touches attributes; never the characters.
     func applyHighlighting() {
         guard let storage = textStorage else { return }
         let nsText = storage.string as NSString
         let fullRange = NSRange(location: 0, length: nsText.length)
+
+        hiddenCharacterIndexes = IndexSet()
+        gutterItems = []
 
         storage.beginEditing()
         storage.setAttributes([
@@ -43,42 +65,70 @@ final class MarkdownTextView: NSTextView {
             self.highlight(line: line, lineRange: lineRange, in: storage)
         }
 
-        applyInline(regex: Self.boldRegex, to: storage, fullRange: fullRange) { range in
-            storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: self.baseFontSize), range: range)
+        // Inline styles: style the inner text and hide the surrounding markers.
+        applyInline(regex: Self.boldRegex, to: storage, fullRange: fullRange) { inner in
+            storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: self.baseFontSize), range: inner)
         }
-        applyInline(regex: Self.codeRegex, to: storage, fullRange: fullRange) { range in
-            storage.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: self.baseFontSize, weight: .regular), range: range)
-            storage.addAttribute(.foregroundColor, value: NSColor.systemPink, range: range)
+        applyInline(regex: Self.codeRegex, to: storage, fullRange: fullRange) { inner in
+            storage.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: self.baseFontSize, weight: .regular), range: inner)
+            storage.addAttribute(.foregroundColor, value: NSColor.systemPink, range: inner)
         }
 
         storage.endEditing()
+
+        // Force glyph regeneration so the hidden ranges take effect.
+        if let lm = layoutManager {
+            lm.invalidateGlyphs(forCharacterRange: fullRange, changeInLength: 0, actualCharacterRange: nil)
+            lm.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+        }
+        needsDisplay = true
+    }
+
+    /// Mark a character range as hidden (its glyphs render zero-width).
+    private func hide(_ range: NSRange) {
+        guard range.length > 0 else { return }
+        hiddenCharacterIndexes.insert(integersIn: range.location ..< (range.location + range.length))
+    }
+
+    /// Reserve the left gutter for a drawn symbol by indenting the paragraph.
+    private func applyGutterIndent(lineRange: NSRange, in storage: NSTextStorage) {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = gutterWidth
+        style.headIndent = gutterWidth
+        let paragraph = (storage.string as NSString).paragraphRange(for: lineRange)
+        storage.addAttribute(.paragraphStyle, value: style, range: paragraph)
     }
 
     private func highlight(line: String, lineRange: NSRange, in storage: NSTextStorage) {
         let ns = line as NSString
         let whole = NSRange(location: 0, length: ns.length)
 
-        // Headers: bold and progressively larger toward H1.
+        // Headers: hide the `#`s, render the text large and bold.
         if let m = Self.headerRegex.firstMatch(in: line, range: whole) {
             let level = m.range(at: 1).length
             let size = baseFontSize + CGFloat(7 - min(level, 6)) * 1.6
             storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .bold), range: lineRange)
+
+            // Hide the leading "#"s plus the following whitespace.
+            var prefixLen = m.range(at: 1).length
+            while prefixLen < ns.length {
+                let c = ns.character(at: prefixLen)
+                if c == 32 || c == 9 { prefixLen += 1 } else { break }
+            }
+            hide(NSRange(location: lineRange.location, length: prefixLen))
             return
         }
 
-        // Checklist items.
+        // Checklist items: hide `- [ ]`, draw a checkbox in the gutter.
         if let m = Self.checklistRegex.firstMatch(in: line, range: whole) {
             let bulletLocal = m.range(at: 2).location
             let stateRange = m.range(at: 3)
             let markerEndLocal = stateRange.location + stateRange.length + 1 // past the ']'
-            let markerGlobal = NSRange(location: lineRange.location + bulletLocal,
-                                       length: markerEndLocal - bulletLocal)
             let checked = ns.substring(with: stateRange).lowercased() == "x"
 
-            storage.addAttribute(.foregroundColor,
-                                 value: checked ? NSColor.systemGreen : NSColor.secondaryLabelColor,
-                                 range: markerGlobal)
-            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: baseFontSize, weight: .semibold), range: markerGlobal)
+            hide(NSRange(location: lineRange.location + bulletLocal, length: markerEndLocal - bulletLocal))
+            applyGutterIndent(lineRange: lineRange, in: storage)
+            gutterItems.append(GutterItem(lineRange: lineRange, checked: checked))
 
             if checked {
                 let contentLocal = m.range(at: 4)
@@ -92,11 +142,17 @@ final class MarkdownTextView: NSTextView {
             return
         }
 
-        // Plain bullets.
+        // Plain bullets: hide `- `, draw a bullet dot in the gutter.
         if let m = Self.bulletRegex.firstMatch(in: line, range: whole) {
-            let bullet = m.range(at: 2)
-            let global = NSRange(location: lineRange.location + bullet.location, length: bullet.length)
-            storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: global)
+            let bulletLocal = m.range(at: 2).location
+            var prefixLen = bulletLocal + 1
+            while prefixLen < ns.length {
+                let c = ns.character(at: prefixLen)
+                if c == 32 || c == 9 { prefixLen += 1 } else { break }
+            }
+            hide(NSRange(location: lineRange.location + bulletLocal, length: prefixLen - bulletLocal))
+            applyGutterIndent(lineRange: lineRange, in: storage)
+            gutterItems.append(GutterItem(lineRange: lineRange, checked: nil))
             return
         }
 
@@ -108,12 +164,95 @@ final class MarkdownTextView: NSTextView {
         }
     }
 
+    /// Style the inner capture group and hide the marker characters around it.
     private func applyInline(regex: NSRegularExpression, to storage: NSTextStorage,
                              fullRange: NSRange, apply: (NSRange) -> Void) {
         regex.enumerateMatches(in: storage.string, range: fullRange) { match, _, _ in
-            guard let inner = match?.range(at: 1) else { return }
+            guard let match = match else { return }
+            let full = match.range(at: 0)
+            let inner = match.range(at: 1)
+            guard inner.location != NSNotFound, full.location != NSNotFound else { return }
             apply(inner)
+            hide(NSRange(location: full.location, length: inner.location - full.location))
+            let innerEnd = inner.location + inner.length
+            hide(NSRange(location: innerEnd, length: full.location + full.length - innerEnd))
         }
+    }
+
+    // MARK: - Glyph hiding & gutter drawing
+
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+                       properties: UnsafePointer<NSLayoutManager.GlyphProperty>,
+                       characterIndexes: UnsafePointer<Int>,
+                       font: NSFont,
+                       forGlyphRange glyphRange: NSRange) -> Int {
+        guard !hiddenCharacterIndexes.isEmpty else { return 0 }
+
+        var touchesHidden = false
+        for i in 0 ..< glyphRange.length where hiddenCharacterIndexes.contains(characterIndexes[i]) {
+            touchesHidden = true
+            break
+        }
+        guard touchesHidden else { return 0 }
+
+        let count = glyphRange.length
+        let newProps = UnsafeMutablePointer<NSLayoutManager.GlyphProperty>.allocate(capacity: count)
+        defer { newProps.deallocate() }
+        for i in 0 ..< count {
+            newProps[i] = hiddenCharacterIndexes.contains(characterIndexes[i]) ? .null : properties[i]
+        }
+        layoutManager.setGlyphs(glyphs, properties: newProps, characterIndexes: characterIndexes,
+                                font: font, forGlyphRange: glyphRange)
+        return count
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawGutterSymbols()
+    }
+
+    private func drawGutterSymbols() {
+        guard let lm = layoutManager, textContainer != nil else { return }
+        let origin = textContainerOrigin
+
+        for item in gutterItems {
+            let glyphRange = lm.glyphRange(forCharacterRange: item.lineRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { continue }
+            let fragment = lm.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            let lineY = origin.y + fragment.minY
+
+            let boxSize: CGFloat = 15
+            let box = NSRect(x: origin.x + 2,
+                             y: lineY + (fragment.height - boxSize) / 2,
+                             width: boxSize, height: boxSize)
+            drawSymbol(for: item, in: box)
+        }
+    }
+
+    private func drawSymbol(for item: GutterItem, in box: NSRect) {
+        let name: String
+        let color: NSColor
+        var rect = box
+        if let checked = item.checked {
+            name = checked ? "checkmark.square.fill" : "square"
+            color = checked ? .controlAccentColor : .tertiaryLabelColor
+        } else {
+            name = "circle.fill"
+            color = .secondaryLabelColor
+            rect = NSRect(x: box.midX - 3, y: box.midY - 3, width: 6, height: 6) // small dot
+        }
+
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil),
+              let image = base.withSymbolConfiguration(config) else { return }
+        image.isTemplate = true
+
+        NSGraphicsContext.saveGraphicsState()
+        image.draw(in: rect)
+        color.set()
+        rect.fill(using: .sourceAtop)
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     // MARK: - Click to toggle checkbox
@@ -302,6 +441,7 @@ final class MarkdownTextView: NSTextView {
     private func toggleChecklistOnSelection() {
         guard let storage = textStorage else { return }
         let nsText = storage.string as NSString
+        let wasCaret = selectedRange().length == 0
         let linesRange = nsText.lineRange(for: selectedRange())
         let segment = nsText.substring(with: linesRange)
 
@@ -315,6 +455,14 @@ final class MarkdownTextView: NSTextView {
         if shouldChangeText(in: linesRange, replacementString: transformed) {
             storage.replaceCharacters(in: linesRange, with: transformed)
             didChangeText()
+
+            // Place the caret at the end of the (single) edited line so the user
+            // can start typing the new item immediately.
+            if wasCaret {
+                let nsResult = transformed as NSString
+                let length = nsResult.hasSuffix("\n") ? nsResult.length - 1 : nsResult.length
+                setSelectedRange(NSRange(location: linesRange.location + length, length: 0))
+            }
         }
     }
 
@@ -322,6 +470,7 @@ final class MarkdownTextView: NSTextView {
         let ns = line as NSString
         let whole = NSRange(location: 0, length: ns.length)
 
+        // Already a checklist: toggle its state.
         if let m = Self.checklistRegex.firstMatch(in: line, range: whole) {
             let stateRange = m.range(at: 3)
             let newState = ns.substring(with: stateRange).lowercased() == "x" ? " " : "x"
@@ -330,8 +479,8 @@ final class MarkdownTextView: NSTextView {
             return mutable as String
         }
 
-        if line.trimmingCharacters(in: .whitespaces).isEmpty { return line }
-
+        // Otherwise turn the line into a checklist item — including empty lines,
+        // so you can start a fresh checklist with no text yet.
         let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
         var rest = String(line.dropFirst(indent.count))
         if rest.hasPrefix("- ") || rest.hasPrefix("* ") {

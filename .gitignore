@@ -7,3 +7,10 @@ Package.resolved
 
 # Claude Code local settings (machine-specific)
 .claude/settings.local.json
+
+# SSH keys / secrets — never commit
+github
+github.pub
+id_*
+*.pem
+*.key

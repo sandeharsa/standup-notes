@@ -50,10 +50,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
 
         let editor = EditorViewController()
-        editor.onSettingsRequested = { [weak self] in
-            self?.hide()
-            self?.onOpenSettings?()
-        }
         panel.contentViewController = editor
 
         self.panel = panel

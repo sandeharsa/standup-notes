@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+*.app
+*.xcodeproj
+.swiftpm/
+Package.resolved
+
+# Claude Code local settings (machine-specific)
+.claude/settings.local.json

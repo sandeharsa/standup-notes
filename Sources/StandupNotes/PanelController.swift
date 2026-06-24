@@ -27,30 +27,36 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func buildPanel() {
+        // Borderless (no title bar) so padding can be uniform on all sides with
+        // no dead drag zone over the text. The panel auto-positions on each open,
+        // so a draggable title bar isn't needed.
         let panel = NotesPanel(
             contentRect: NSRect(origin: .zero, size: panelSize),
-            styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false)
 
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
 
         // Float above normal windows and onto full-screen spaces.
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
-        panel.backgroundColor = .textBackgroundColor
-        panel.isOpaque = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.delegate = self
 
         let editor = EditorViewController()
         panel.contentViewController = editor
+
+        // Rounded corners for the borderless window.
+        if let content = panel.contentView {
+            content.wantsLayer = true
+            content.layer?.cornerRadius = 12
+            content.layer?.masksToBounds = true
+        }
 
         self.panel = panel
         self.editor = editor

@@ -20,6 +20,11 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
     /// A list line that needs a symbol drawn in the gutter.
     private struct GutterItem {
         let lineRange: NSRange
+        /// A *visible* character index on the line's first visual line. We anchor
+        /// the symbol to this rather than the line's first glyph, which is the
+        /// hidden marker — leading hidden (`.null`) glyphs get folded onto the
+        /// previous line's fragment and would misplace the symbol.
+        let anchorCharIndex: Int
         /// `true`/`false` for a checked/unchecked checkbox, `nil` for a bullet.
         let checked: Bool?
     }
@@ -128,7 +133,11 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
 
             hide(NSRange(location: lineRange.location + bulletLocal, length: markerEndLocal - bulletLocal))
             applyGutterIndent(lineRange: lineRange, in: storage)
-            gutterItems.append(GutterItem(lineRange: lineRange, checked: checked))
+            // Anchor on the first character after the marker (the trailing space
+            // or content) — a visible glyph on the first visual line.
+            gutterItems.append(GutterItem(lineRange: lineRange,
+                                          anchorCharIndex: lineRange.location + markerEndLocal,
+                                          checked: checked))
 
             if checked {
                 let contentLocal = m.range(at: 4)
@@ -152,7 +161,9 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
             }
             hide(NSRange(location: lineRange.location + bulletLocal, length: prefixLen - bulletLocal))
             applyGutterIndent(lineRange: lineRange, in: storage)
-            gutterItems.append(GutterItem(lineRange: lineRange, checked: nil))
+            gutterItems.append(GutterItem(lineRange: lineRange,
+                                          anchorCharIndex: lineRange.location + prefixLen,
+                                          checked: nil))
             return
         }
 
@@ -213,18 +224,20 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
     }
 
     private func drawGutterSymbols() {
-        guard let lm = layoutManager, textContainer != nil else { return }
+        guard let lm = layoutManager, textContainer != nil,
+              let storage = textStorage, storage.length > 0 else { return }
         let origin = textContainerOrigin
 
         for item in gutterItems {
-            let glyphRange = lm.glyphRange(forCharacterRange: item.lineRange, actualCharacterRange: nil)
+            let anchor = max(item.lineRange.location, min(item.anchorCharIndex, storage.length - 1))
+            let glyphRange = lm.glyphRange(forCharacterRange: NSRange(location: anchor, length: 1),
+                                           actualCharacterRange: nil)
             guard glyphRange.length > 0 else { continue }
             let fragment = lm.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
-            let lineY = origin.y + fragment.minY
 
-            let boxSize: CGFloat = 15
-            let box = NSRect(x: origin.x + 2,
-                             y: lineY + (fragment.height - boxSize) / 2,
+            let boxSize: CGFloat = 14
+            let box = NSRect(x: origin.x + 1,
+                             y: origin.y + fragment.minY + (fragment.height - boxSize) / 2,
                              width: boxSize, height: boxSize)
             drawSymbol(for: item, in: box)
         }
@@ -243,7 +256,7 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
             rect = NSRect(x: box.midX - 3, y: box.midY - 3, width: 6, height: 6) // small dot
         }
 
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
         guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil),
               let image = base.withSymbolConfiguration(config) else { return }
         image.isTemplate = true

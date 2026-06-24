@@ -8,9 +8,8 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     private var scrollView: NSScrollView!
     private var saveWorkItem: DispatchWorkItem?
 
-    /// Top inset so the first line clears the (transparent, empty) title bar,
-    /// which stays draggable for moving the window.
-    private let topInset: CGFloat = 28
+    /// Uniform padding around the text on all four sides.
+    private let padding: CGFloat = 14
 
     override func loadView() {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 360))
@@ -28,7 +27,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
-        tv.textContainerInset = NSSize(width: 10, height: topInset)
+        tv.textContainerInset = NSSize(width: padding, height: padding)
         tv.textContainer?.containerSize = NSSize(width: contentSize.width, height: CGFloat.greatestFiniteMagnitude)
         tv.textContainer?.widthTracksTextView = true
 

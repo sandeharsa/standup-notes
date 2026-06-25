@@ -9,7 +9,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     private var saveWorkItem: DispatchWorkItem?
 
     /// Uniform padding around the text on all four sides.
-    private let padding: CGFloat = 14
+    private let padding: CGFloat = 22
 
     override func loadView() {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 360))

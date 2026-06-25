@@ -12,7 +12,7 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
     let baseFontSize: CGFloat = 14
 
     /// Width reserved on the left of list lines for the drawn checkbox/bullet.
-    private let gutterWidth: CGFloat = 22
+    private let gutterWidth: CGFloat = 26
 
     /// Character indexes whose glyphs should be hidden (zero-width) when drawn.
     private var hiddenCharacterIndexes = IndexSet()
@@ -223,49 +223,70 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
         drawGutterSymbols()
     }
 
+    /// Apple Notes' checked-circle gold.
+    private static let checkedFillColor = NSColor(srgbRed: 0.96, green: 0.78, blue: 0.25, alpha: 1.0)
+
     private func drawGutterSymbols() {
         guard let lm = layoutManager, textContainer != nil,
               let storage = textStorage, storage.length > 0 else { return }
         let origin = textContainerOrigin
+        let capHeight = NSFont.systemFont(ofSize: baseFontSize).capHeight
+        let boxSize: CGFloat = 16
 
         for item in gutterItems {
             let anchor = max(item.lineRange.location, min(item.anchorCharIndex, storage.length - 1))
             let glyphRange = lm.glyphRange(forCharacterRange: NSRange(location: anchor, length: 1),
                                            actualCharacterRange: nil)
             guard glyphRange.length > 0 else { continue }
-            let fragment = lm.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
 
-            let boxSize: CGFloat = 14
-            let box = NSRect(x: origin.x + 1,
-                             y: origin.y + fragment.minY + (fragment.height - boxSize) / 2,
+            // Center the symbol on the text's cap height on the first visual line.
+            let fragment = lm.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            let glyphLocation = lm.location(forGlyphAt: glyphRange.location)
+            let baselineY = origin.y + fragment.minY + glyphLocation.y
+            let textCenterY = baselineY - capHeight / 2
+
+            let box = NSRect(x: origin.x,
+                             y: textCenterY - boxSize / 2,
                              width: boxSize, height: boxSize)
             drawSymbol(for: item, in: box)
         }
     }
 
     private func drawSymbol(for item: GutterItem, in box: NSRect) {
-        let name: String
-        let color: NSColor
-        var rect = box
-        if let checked = item.checked {
-            name = checked ? "checkmark.square.fill" : "square"
-            color = checked ? .controlAccentColor : .tertiaryLabelColor
-        } else {
-            name = "circle.fill"
-            color = .secondaryLabelColor
-            rect = NSRect(x: box.midX - 3, y: box.midY - 3, width: 6, height: 6) // small dot
+        guard let checked = item.checked else {
+            // Plain bullet: a small filled dot.
+            let dotSize: CGFloat = 5
+            let dot = NSRect(x: box.midX - dotSize / 2, y: box.midY - dotSize / 2,
+                             width: dotSize, height: dotSize)
+            NSColor.secondaryLabelColor.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            return
         }
 
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil),
-              let image = base.withSymbolConfiguration(config) else { return }
-        image.isTemplate = true
+        if checked {
+            Self.checkedFillColor.setFill()
+            NSBezierPath(ovalIn: box).fill()
+            drawCheckmark(in: box, color: .white)
+        } else {
+            let ring = NSBezierPath(ovalIn: box.insetBy(dx: 0.75, dy: 0.75))
+            ring.lineWidth = 1.5
+            NSColor.tertiaryLabelColor.setStroke()
+            ring.stroke()
+        }
+    }
 
-        NSGraphicsContext.saveGraphicsState()
-        image.draw(in: rect)
-        color.set()
-        rect.fill(using: .sourceAtop)
-        NSGraphicsContext.restoreGraphicsState()
+    /// Draw a checkmark tick inside `box` (view is flipped, so larger y is lower).
+    private func drawCheckmark(in box: NSRect, color: NSColor) {
+        let w = box.width, h = box.height
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: box.minX + 0.28 * w, y: box.minY + 0.52 * h))
+        path.line(to: NSPoint(x: box.minX + 0.43 * w, y: box.minY + 0.67 * h))
+        path.line(to: NSPoint(x: box.minX + 0.73 * w, y: box.minY + 0.34 * h))
+        path.lineWidth = max(1.6, w * 0.12)
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        color.setStroke()
+        path.stroke()
     }
 
     // MARK: - Click to toggle checkbox

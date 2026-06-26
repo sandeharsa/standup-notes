@@ -12,7 +12,8 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
     let baseFontSize: CGFloat = 14
 
     /// Width reserved on the left of list lines for the drawn checkbox/bullet.
-    private let gutterWidth: CGFloat = 26
+    /// Sized so the ~16pt symbol sits about a space-width from the text.
+    private let gutterWidth: CGFloat = 20
 
     /// Character indexes whose glyphs should be hidden (zero-width) when drawn.
     private var hiddenCharacterIndexes = IndexSet()
@@ -124,29 +125,34 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
             return
         }
 
-        // Checklist items: hide `- [ ]`, draw a checkbox in the gutter.
+        // Checklist items: hide `- [ ] `, draw a checkbox in the gutter.
         if let m = Self.checklistRegex.firstMatch(in: line, range: whole) {
             let bulletLocal = m.range(at: 2).location
             let stateRange = m.range(at: 3)
             let markerEndLocal = stateRange.location + stateRange.length + 1 // past the ']'
+            let contentLocal = m.range(at: 4)
             let checked = ns.substring(with: stateRange).lowercased() == "x"
+            let isEmpty = contentLocal.length == 0
 
-            hide(NSRange(location: lineRange.location + bulletLocal, length: markerEndLocal - bulletLocal))
+            // Hide the whole "- [ ] " prefix (including the trailing space) so the
+            // content starts exactly at the gutter indent — matching wrapped
+            // lines. For an empty item keep the trailing space visible so the line
+            // keeps its height (a line of only hidden glyphs collapses).
+            let hideEndLocal = isEmpty ? markerEndLocal : contentLocal.location
+            hide(NSRange(location: lineRange.location + bulletLocal, length: hideEndLocal - bulletLocal))
             applyGutterIndent(lineRange: lineRange, in: storage)
-            // Anchor on the first character after the marker (the trailing space
-            // or content) — a visible glyph on the first visual line.
+
+            // Anchor on the first visible glyph of the line.
+            let anchorLocal = isEmpty ? markerEndLocal : contentLocal.location
             gutterItems.append(GutterItem(lineRange: lineRange,
-                                          anchorCharIndex: lineRange.location + markerEndLocal,
+                                          anchorCharIndex: lineRange.location + anchorLocal,
                                           checked: checked))
 
-            if checked {
-                let contentLocal = m.range(at: 4)
+            if checked, contentLocal.length > 0 {
                 let contentGlobal = NSRange(location: lineRange.location + contentLocal.location,
                                             length: contentLocal.length)
-                if contentGlobal.length > 0 {
-                    storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: contentGlobal)
-                    storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: contentGlobal)
-                }
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: contentGlobal)
+                storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: contentGlobal)
             }
             return
         }

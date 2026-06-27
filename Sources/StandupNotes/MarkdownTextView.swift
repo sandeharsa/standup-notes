@@ -11,9 +11,16 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
 
     let baseFontSize: CGFloat = 14
 
+    /// Extra spacing between lines, to match Apple Notes' roomier line height.
+    private let lineSpacing: CGFloat = 7
+
     /// Width reserved on the left of list lines for the drawn checkbox/bullet.
     /// Sized so the ~16pt symbol sits about a space-width from the text.
-    private let gutterWidth: CGFloat = 20
+    private let gutterWidth: CGFloat = 22
+
+    /// Nudge the symbol right so its left edge lines up with heading text (which
+    /// has a small left side bearing) rather than the raw container edge.
+    private let symbolXOffset: CGFloat = 2
 
     /// Character indexes whose glyphs should be hidden (zero-width) when drawn.
     private var hiddenCharacterIndexes = IndexSet()
@@ -26,6 +33,8 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
         /// hidden marker — leading hidden (`.null`) glyphs get folded onto the
         /// previous line's fragment and would misplace the symbol.
         let anchorCharIndex: Int
+        /// Global index of the checkbox state char (the space or x); -1 for bullets.
+        let stateCharIndex: Int
         /// `true`/`false` for a checked/unchecked checkbox, `nil` for a bullet.
         let checked: Bool?
     }
@@ -60,10 +69,14 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
         hiddenCharacterIndexes = IndexSet()
         gutterItems = []
 
+        let baseStyle = NSMutableParagraphStyle()
+        baseStyle.lineSpacing = lineSpacing
+
         storage.beginEditing()
         storage.setAttributes([
             .font: NSFont.systemFont(ofSize: baseFontSize),
-            .foregroundColor: NSColor.textColor
+            .foregroundColor: NSColor.textColor,
+            .paragraphStyle: baseStyle
         ], range: fullRange)
 
         nsText.enumerateSubstrings(in: fullRange, options: .byLines) { line, lineRange, _, _ in
@@ -99,6 +112,7 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
     /// Reserve the left gutter for a drawn symbol by indenting the paragraph.
     private func applyGutterIndent(lineRange: NSRange, in storage: NSTextStorage) {
         let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
         style.firstLineHeadIndent = gutterWidth
         style.headIndent = gutterWidth
         let paragraph = (storage.string as NSString).paragraphRange(for: lineRange)
@@ -146,6 +160,7 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
             let anchorLocal = isEmpty ? markerEndLocal : contentLocal.location
             gutterItems.append(GutterItem(lineRange: lineRange,
                                           anchorCharIndex: lineRange.location + anchorLocal,
+                                          stateCharIndex: lineRange.location + stateRange.location,
                                           checked: checked))
 
             if checked, contentLocal.length > 0 {
@@ -169,6 +184,7 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
             applyGutterIndent(lineRange: lineRange, in: storage)
             gutterItems.append(GutterItem(lineRange: lineRange,
                                           anchorCharIndex: lineRange.location + prefixLen,
+                                          stateCharIndex: -1,
                                           checked: nil))
             return
         }
@@ -232,28 +248,31 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
     /// Apple Notes' checked-circle gold.
     private static let checkedFillColor = NSColor(srgbRed: 0.96, green: 0.78, blue: 0.25, alpha: 1.0)
 
-    private func drawGutterSymbols() {
+    /// Frame of the symbol for a list line, centered on the text's cap height of
+    /// its first visual line. Shared by drawing and click hit-testing.
+    private func symbolBox(for item: GutterItem) -> NSRect? {
         guard let lm = layoutManager, textContainer != nil,
-              let storage = textStorage, storage.length > 0 else { return }
+              let storage = textStorage, storage.length > 0 else { return nil }
         let origin = textContainerOrigin
-        let capHeight = NSFont.systemFont(ofSize: baseFontSize).capHeight
+        let anchor = max(item.lineRange.location, min(item.anchorCharIndex, storage.length - 1))
+        let glyphRange = lm.glyphRange(forCharacterRange: NSRange(location: anchor, length: 1),
+                                       actualCharacterRange: nil)
+        guard glyphRange.length > 0 else { return nil }
+
+        let fragment = lm.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+        let glyphLocation = lm.location(forGlyphAt: glyphRange.location)
+        let baselineY = origin.y + fragment.minY + glyphLocation.y
+        let textCenterY = baselineY - NSFont.systemFont(ofSize: baseFontSize).capHeight / 2
+
         let boxSize: CGFloat = 16
+        return NSRect(x: origin.x + symbolXOffset,
+                      y: textCenterY - boxSize / 2,
+                      width: boxSize, height: boxSize)
+    }
 
+    private func drawGutterSymbols() {
         for item in gutterItems {
-            let anchor = max(item.lineRange.location, min(item.anchorCharIndex, storage.length - 1))
-            let glyphRange = lm.glyphRange(forCharacterRange: NSRange(location: anchor, length: 1),
-                                           actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { continue }
-
-            // Center the symbol on the text's cap height on the first visual line.
-            let fragment = lm.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
-            let glyphLocation = lm.location(forGlyphAt: glyphRange.location)
-            let baselineY = origin.y + fragment.minY + glyphLocation.y
-            let textCenterY = baselineY - capHeight / 2
-
-            let box = NSRect(x: origin.x,
-                             y: textCenterY - boxSize / 2,
-                             width: boxSize, height: boxSize)
+            guard let box = symbolBox(for: item) else { continue }
             drawSymbol(for: item, in: box)
         }
     }
@@ -299,36 +318,53 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let index = characterIndexForInsertion(at: point)
-        if toggleCheckboxIfHit(at: index) { return }
+        if let item = checkboxItem(at: point) {
+            toggleCheckbox(item)
+            return
+        }
         super.mouseDown(with: event)
     }
 
-    /// If `index` falls within the checkbox marker region of a checklist line,
-    /// flip its state and return true (consuming the click).
-    private func toggleCheckboxIfHit(at index: Int) -> Bool {
-        guard let storage = textStorage, storage.length > 0 else { return false }
-        let nsText = storage.string as NSString
-        let clamped = min(index, nsText.length)
-        let lineRange = nsText.lineRange(for: NSRange(location: clamped, length: 0))
-        let line = nsText.substring(with: lineRange)
-        let ns = line as NSString
-
-        guard let m = Self.checklistRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else {
-            return false
+    /// Hit-test the drawn checkbox (the gutter region of a checklist line).
+    private func checkboxItem(at point: NSPoint) -> GutterItem? {
+        for item in gutterItems where item.checked != nil {
+            guard let box = symbolBox(for: item) else { continue }
+            // Generous target: the whole gutter to the left of the text.
+            let hit = NSRect(x: 0, y: box.minY - 4,
+                             width: box.maxX + 2, height: box.height + 8)
+            if hit.contains(point) { return item }
         }
-        let stateRange = m.range(at: 3)
-        let bracketEndGlobal = lineRange.location + stateRange.location + stateRange.length + 1
-        guard index <= bracketEndGlobal else { return false } // clicked the text, not the box
+        return nil
+    }
 
-        let stateGlobal = NSRange(location: lineRange.location + stateRange.location, length: stateRange.length)
-        let current = nsText.substring(with: stateGlobal).lowercased()
+    private func toggleCheckbox(_ item: GutterItem) {
+        guard let storage = textStorage,
+              item.stateCharIndex >= 0, item.stateCharIndex < storage.length else { return }
+        let range = NSRange(location: item.stateCharIndex, length: 1)
+        let current = (storage.string as NSString).substring(with: range).lowercased()
+        guard current == "x" || current == " " else { return }
         let replacement = current == "x" ? " " : "x"
 
-        if shouldChangeText(in: stateGlobal, replacementString: replacement) {
-            storage.replaceCharacters(in: stateGlobal, with: replacement)
+        if shouldChangeText(in: range, replacementString: replacement) {
+            storage.replaceCharacters(in: range, with: replacement)
             didChangeText()
         }
+    }
+
+    // MARK: - Test hooks (used by SelfTest)
+
+    /// Center point of the first checkbox symbol, in view coordinates.
+    func firstCheckboxCenterForTesting() -> NSPoint? {
+        for item in gutterItems where item.checked != nil {
+            if let box = symbolBox(for: item) { return NSPoint(x: box.midX, y: box.midY) }
+        }
+        return nil
+    }
+
+    /// Simulate a click at `point`; returns true if it toggled a checkbox.
+    func simulateClickForTesting(at point: NSPoint) -> Bool {
+        guard let item = checkboxItem(at: point) else { return false }
+        toggleCheckbox(item)
         return true
     }
 

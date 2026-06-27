@@ -29,9 +29,23 @@ enum SelfTest {
         lm.ensureLayout(for: tc)
         let glyphs = lm.numberOfGlyphs
 
-        // Toggle a checkbox to exercise the edit + re-highlight path.
-        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        // Verify click-to-toggle: clicking the first checkbox's drawn center must
+        // flip its state character in the backing markdown.
+        let before = tv.string
+        var clickResult = "no-checkbox"
+        if let center = tv.firstCheckboxCenterForTesting() {
+            let toggled = tv.simulateClickForTesting(at: center)
+            let changed = tv.string != before
+            clickResult = "toggled=\(toggled) changed=\(changed)"
+            if !toggled || !changed {
+                FileHandle.standardError.write(Data("SELFTEST FAIL: checkbox click did not toggle\n".utf8))
+                exit(1)
+            }
+        } else {
+            FileHandle.standardError.write(Data("SELFTEST FAIL: no checkbox found\n".utf8))
+            exit(1)
+        }
 
-        print("SELFTEST OK glyphs=\(glyphs) chars=\(tv.string.count)")
+        print("SELFTEST OK glyphs=\(glyphs) chars=\(tv.string.count) click[\(clickResult)]")
     }
 }

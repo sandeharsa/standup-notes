@@ -16,11 +16,11 @@ final class MarkdownTextView: NSTextView, NSLayoutManagerDelegate {
 
     /// Width reserved on the left of list lines for the drawn checkbox/bullet.
     /// Sized so the ~16pt symbol sits about a space-width from the text.
-    private let gutterWidth: CGFloat = 22
+    private let gutterWidth: CGFloat = 25
 
     /// Nudge the symbol right so its left edge lines up with heading text (which
     /// has a small left side bearing) rather than the raw container edge.
-    private let symbolXOffset: CGFloat = 2
+    private let symbolXOffset: CGFloat = 5
 
     /// Character indexes whose glyphs should be hidden (zero-width) when drawn.
     private var hiddenCharacterIndexes = IndexSet()

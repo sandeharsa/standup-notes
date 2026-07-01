@@ -14,7 +14,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var panel: NotesPanel!
     private var editor: EditorViewController!
     private var globalClickMonitor: Any?
-    private(set) var isVisible = false
+
+    /// Use the window's real on-screen state as the source of truth so a stuck
+    /// flag can never make the status item appear unresponsive.
+    var isVisible: Bool { panel?.isVisible ?? false }
 
     /// Set by the app delegate to open the Settings window.
     var onOpenSettings: (() -> Void)?
@@ -79,7 +82,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: - Show / hide
 
     func toggle() {
-        isVisible ? hide() : show()
+        panel.isVisible ? hide() : show()
     }
 
     func show() {
@@ -95,19 +98,18 @@ final class PanelController: NSObject, NSWindowDelegate {
         positionPanel()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(editor.textView)
-        isVisible = true
         startMonitoringOutsideClicks()
     }
 
+    /// Idempotent — safe to call even if the panel is already hidden.
     func hide() {
-        guard isVisible else { return }
-        isVisible = false
+        let wasVisible = panel.isVisible
         stopMonitoringOutsideClicks()
 
         editor.save()
         panel.orderOut(nil)
 
-        if let url = SettingsStore.shared.repoURL {
+        if wasVisible, let url = SettingsStore.shared.repoURL {
             GitManager.shared.commitIfNeeded(in: url, message: commitMessage())
         }
     }
@@ -121,6 +123,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: - Click-outside dismissal
 
     private func startMonitoringOutsideClicks() {
+        stopMonitoringOutsideClicks() // avoid stacking monitors on repeated shows
         // Global monitor only fires for events delivered to *other* apps, i.e.
         // clicks outside our panel — exactly the dismiss trigger we want.
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(

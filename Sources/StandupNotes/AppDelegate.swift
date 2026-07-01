@@ -7,10 +7,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindowController: SettingsWindowController?
     private var onboardingWindowController: OnboardingWindowController?
     private var pushTimer: Timer?
+    private var activityToken: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Menu bar utility: no Dock icon, no app switcher entry.
         NSApp.setActivationPolicy(.accessory)
+
+        // Opt out of App Nap so the status item stays responsive after long
+        // idle periods. This still allows the Mac to sleep normally.
+        activityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .automaticTerminationDisabled],
+            reason: "Keep the menu bar item responsive")
 
         SettingsStore.shared.applyTheme()
         SettingsStore.shared.onPushIntervalChange = { [weak self] in self?.schedulePush() }
